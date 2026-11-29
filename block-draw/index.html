@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>冬季バレーボール大会 予選ブロック抽選</title>
+<style>
+  :root { --text:#1f2328; --muted:#59636e; --line:#d0d7de; --bg:#f6f8fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; color:var(--text); background:#fff; line-height:1.5;
+         font-family:"Hiragino Sans","Yu Gothic","Meiryo",system-ui,sans-serif; }
+  main { max-width:960px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:1.4rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 16px; font-size:.9rem; }
+
+  .controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:16px 0 8px; }
+  .controls label { font-size:.9rem; }
+  .controls input { padding:8px 10px; border:1px solid var(--line); border-radius:6px; font-size:1rem; width:14rem; }
+  button { padding:8px 16px; border-radius:6px; border:1px solid var(--line); background:#fff; font-size:1rem; cursor:pointer; }
+  button.primary { background:#1f883d; color:#fff; border-color:#1f883d; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+
+  .summary { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin:8px 0 16px; }
+  .summary .counts { font-weight:600; }
+  .badge-prov { display:inline-block; background:#fff8c5; border:1px solid #d4a72c; color:#7d4e00;
+                border-radius:999px; padding:0 8px; font-size:.8rem; margin-left:8px; font-weight:400; }
+  .status { min-height:1.5em; margin:4px 0 12px; font-size:.9rem; }
+  .status.error { color:#cf222e; font-weight:600; }
+  .status.ok { color:#1a7f37; }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:16px; }
+  .block { border:1.5px solid #24292f; background:#fff; }
+  .block header { display:flex; justify-content:space-between; align-items:baseline; padding:6px 10px; font-weight:700; }
+  .block header .meta { font-size:.8rem; font-weight:400; }
+  .block ul { list-style:none; margin:0; padding:0; }
+  .block li { display:flex; align-items:center; gap:8px; padding:6px 10px; min-height:2.4em;
+              background:var(--fill); border-top:1px solid #24292f33; }
+  .block li.empty { color:#8c959f; }
+  .block li .id { color:var(--muted); font-size:.8rem; min-width:2.4em; font-weight:600; }
+  .block li .pod { margin-left:auto; font-size:.7rem; border:1px solid #24292f; border-radius:999px; padding:0 6px; background:#fff; }
+
+  .rules { margin-top:28px; font-size:.9rem; color:var(--muted); }
+  .rules h2 { font-size:1rem; color:var(--text); margin:0 0 6px; }
+  .rules ul { margin:0; padding-left:1.2em; }
+
+  @media print { .controls, .status, .rules { display:none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>冬季バレーボール大会 予選ブロック抽選</h1>
+  <p class="sub">シード値が同じなら、何度やっても同じ結果になります。</p>
+
+  <div class="controls">
+    <label for="seed">シード値(空欄なら自動で決める)</label>
+    <input id="seed" type="text" placeholder="例: 20261129" autocomplete="off">
+    <button id="drawBtn" class="primary" type="button">抽選する</button>
+    <button id="copyBtn" type="button" disabled>結果をコピー</button>
+  </div>
+  <div id="status" class="status" role="status"></div>
+
+  <div id="summary" class="summary"></div>
+  <div id="grid" class="grid"></div>
+
+  <section class="rules">
+    <h2>抽選のルール</h2>
+    <ul id="rules"></ul>
+  </section>
+  <noscript>このページは JavaScript が必要です。</noscript>
+</main>
+
+<!-- ============================================================
+     設定とロジック(画面に依存しない部分)
+     ここを書き換えれば、チームやブロックの設定を変えられます。
+     ============================================================ -->
+<script id="core">
+// ---- 参加チーム(チームID・研究室・表示名)----------------------------
+// lab が同じチームは、同じブロックに入らないようにする
+const TEAMS = [
+  { id: 1,  lab: '酒井・酒井研究室', name: '酒井・酒井研究室' },
+  { id: 2,  lab: '兵庫研究室',       name: '兵庫研究室' },
+  { id: 3,  lab: '松崎研究室',       name: '松崎研究室' },
+  { id: 4,  lab: '早瀬研究室',       name: '早瀬研究室' },
+  { id: 5,  lab: '堂脇研究室',       name: '堂脇研究室' },
+  { id: 6,  lab: '竹村・青野研究室', name: '竹村・青野研究室' },
+  { id: 7,  lab: '近藤研究室',       name: '近藤研究室' },
+  { id: 8,  lab: '山本研究室',       name: '山本研究室' },
+  { id: 9,  lab: '木村研究室',       name: '木村研究室 / Aチーム' },
+  { id: 10, lab: '木村研究室',       name: '木村研究室 / Bチーム' },
+  { id: 11, lab: '木村研究室',       name: '木村研究室 / Cチーム' },
+  { id: 12, lab: '片山研究室',       name: '片山研究室' },
+  { id: 13, lab: '和田研究室',       name: '和田研究室' },
+  { id: 14, lab: '永田研究室',       name: '永田研究室' },
+  { id: 15, lab: '松田研究室',       name: '松田研究室 / Aチーム' },
+  { id: 16, lab: '松田研究室',       name: '松田研究室 / Bチーム' },
+  // 17番は欠番
+  { id: 18, lab: '中村研究室',       name: '中村研究室 / Aチーム' },
+  { id: 19, lab: '中村研究室',       name: '中村研究室 / Bチーム' },
+  { id: 20, lab: '中村研究室',       name: '中村研究室 / OBチーム' },
+  { id: 21, lab: '安藤研究室',       name: '安藤研究室' },
+  { id: 22, lab: '高野研究室',       name: '高野研究室' },
+  { id: 23, lab: 'K-兵長',           name: 'K-兵長(韓国チーム)' },
+  { id: 24, lab: '四反田研究室',     name: '四反田研究室' },
+  { id: 25, lab: '真野研究室',       name: '真野研究室' },
+  { id: 26, lab: '安元研究室',       name: '安元研究室' },
+  { id: 27, lab: 'OB・OGチーム',     name: 'OB・OGチーム' },
+];
+
+// ---- POD(昨年度の準決勝進出チーム)の配置 ------------------------------
+// 要綱どおり、ブロックを固定して、各ブロックの1番(A1, B1 など)に置く。
+// A=高野研究室(22) / B=堂脇研究室(5) / C=木村研究室 Aチーム(9) / D=片山研究室(12)
+// E ブロックには POD は入らない
+const POD_FIXED = { A: 22, B: 5, C: 9, D: 12 };
+const POD1_IDS = Object.values(POD_FIXED);
+
+// ---- ブロックの設定 --------------------------------------------------
+// size: そのブロックに入るチーム数 / advance: 決勝進出チーム数
+// 要綱のタイムスケジュール(A1〜A6、B・C・D・E は各1〜5)と、
+// 「各ブロックの下位2チームが敗退」にもとづく。
+// 数字を変えるときは、size の合計が参加チーム数と一致しないと、抽選はエラーになります。
+const BLOCKS_PROVISIONAL = false;
+const BLOCKS = [
+  { name: 'A', size: 6, advance: 4, head: '#d92d20', ink: '#ffffff', fill: '#f2f2f2' },
+  { name: 'B', size: 5, advance: 3, head: '#4472c4', ink: '#ffffff', fill: '#d9e1f2' },
+  { name: 'C', size: 5, advance: 3, head: '#5a9a3a', ink: '#ffffff', fill: '#e2efda' },
+  { name: 'D', size: 5, advance: 3, head: '#e0732a', ink: '#ffffff', fill: '#fce4d6' },
+  { name: 'E', size: 5, advance: 3, head: '#ffc000', ink: '#3b2f00', fill: '#fff2cc' },
+];
+
+// ---- 乱数(シード値から毎回同じ乱数列を作る)-------------------------
+// 文字列 → 32bit の数(FNV-1a)
+function hashSeed(text) {
+  let h = 2166136261 >>> 0;
+  for (const ch of String(text)) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+// 32bit の数 → 0以上1未満の乱数を返す関数(mulberry32)
+function makeRng(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// 配列のシャッフル(Fisher–Yates)
+function shuffle(array, rng) {
+  const a = array.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// ---- 制約のチェック ---------------------------------------------------
+// どのブロックにも、同じ研究室のチームが2つ以上入っていなければ true
+function labsAreUnique(blocks) {
+  return blocks.every(list => new Set(list.map(t => t.lab)).size === list.length);
+}
+
+// ---- 抽選本体 ---------------------------------------------------------
+// 1) POD は要綱どおり、決まったブロックの1番に置く(抽選しない)
+// 2) 残りのチームをランダムに並べて、空いている枠に詰める
+//    (並べた順が、そのままブロック内の番号になる。A2, A3, ... など)
+// 3) 同研究室の制約を満たさなければ、並べ直す(満たすまで繰り返す)
+function draw(seedText, teams = TEAMS, blocks = BLOCKS, podFixed = POD_FIXED, maxTries = 200000) {
+  const total = blocks.reduce((sum, b) => sum + b.size, 0);
+  if (total !== teams.length) {
+    throw new Error(`ブロックの枠の合計(${total})が、参加チーム数(${teams.length})と一致しません。`);
+  }
+  const byId = new Map(teams.map(t => [t.id, t]));
+  const base = blocks.map(b => {
+    const id = podFixed[b.name];
+    if (id === undefined) return [];
+    const t = byId.get(id);
+    if (!t) throw new Error(`PODのチームID ${id} が、参加チームにありません。`);
+    return [t];
+  });
+
+  const rng = makeRng(hashSeed(seedText));
+
+  // 残りのチーム(POD以外)
+  const podIds = new Set(Object.values(podFixed));
+  const rest = teams.filter(t => !podIds.has(t.id));
+
+  for (let tries = 1; tries <= maxTries; tries++) {
+    const perm = shuffle(rest, rng);
+    const result = base.map(list => list.slice());
+    let p = 0;
+    blocks.forEach((b, i) => {
+      while (result[i].length < b.size) result[i].push(perm[p++]);
+    });
+    if (labsAreUnique(result)) {
+      return { seed: String(seedText), tries, blocks: result };
+    }
+  }
+  throw new Error('制約を満たす組み合わせが見つかりませんでした。');
+}
+
+// ---- 結果の検査(画面と検証テストの両方で使う)------------------------
+function checkResult(result, teams = TEAMS, blocks = BLOCKS, podFixed = POD_FIXED) {
+  const problems = [];
+  // 全チームがちょうど1回ずつ入っているか
+  const ids = result.blocks.flat().map(t => t.id).sort((x, y) => x - y);
+  const want = teams.map(t => t.id).sort((x, y) => x - y);
+  if (JSON.stringify(ids) !== JSON.stringify(want)) problems.push('チームの重複または抜けがあります');
+  // 各ブロックの人数
+  result.blocks.forEach((list, i) => {
+    if (list.length !== blocks[i].size) problems.push(`${blocks[i].name}ブロックのチーム数が違います`);
+  });
+  // 同研究室
+  if (!labsAreUnique(result.blocks)) problems.push('同じ研究室のチームが同じブロックにいます');
+  // PODは、要綱どおりのブロックの1番にいるか(それ以外の場所にPODがいないか)
+  const podIds = Object.values(podFixed);
+  blocks.forEach((b, i) => {
+    const fixedId = podFixed[b.name];
+    const list = result.blocks[i];
+    if (fixedId !== undefined && (!list[0] || list[0].id !== fixedId)) {
+      problems.push(`${b.name}ブロックの1番がPOD(ID ${fixedId})になっていません`);
+    }
+    const others = fixedId === undefined ? list : list.slice(1);
+    if (others.some(t => podIds.includes(t.id))) problems.push(`${b.name}ブロックに、決められた位置以外のPODがいます`);
+  });
+  return { ok: problems.length === 0, problems };
+}
+</script>
+
+<!-- ============================================================
+     画面の処理
+     ============================================================ -->
+<script id="ui">
+(function () {
+  const $ = id => document.getElementById(id);
+  let lastResult = null;
+
+  function renderSummary() {
+    const box = $('summary');
+    box.textContent = '';
+    const line1 = document.createElement('div');
+    line1.className = 'counts';
+    line1.textContent = `予選 ${BLOCKS.length}ブロック ／ 全${TEAMS.length}チーム`;
+    if (BLOCKS_PROVISIONAL) {
+      const badge = document.createElement('span');
+      badge.className = 'badge-prov';
+      badge.textContent = '内訳は仮(運営に確認中)';
+      line1.append(badge);
+    }
+    const line2 = document.createElement('div');
+    line2.textContent = '内訳: ' + BLOCKS.map(b => `${b.name}ブロック ${b.size}チーム`).join(' ／ ');
+    const line3 = document.createElement('div');
+    line3.textContent = '決勝進出: ' + BLOCKS.map(b => `${b.name} ${b.advance}`).join(' ／ ') +
+      `(計${BLOCKS.reduce((s, b) => s + b.advance, 0)}チーム)`;
+    box.append(line1, line2, line3);
+  }
+
+  function renderBlocks(result) {
+    const grid = $('grid');
+    grid.textContent = '';
+    BLOCKS.forEach((b, i) => {
+      const box = document.createElement('section');
+      box.className = 'block';
+      box.style.setProperty('--fill', b.fill);
+
+      const head = document.createElement('header');
+      head.style.background = b.head;
+      head.style.color = b.ink;
+      const title = document.createElement('span');
+      title.textContent = `${b.name}ブロック`;
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = `${b.size}チーム ／ 決勝進出 ${b.advance}`;
+      head.append(title, meta);
+
+      const ul = document.createElement('ul');
+      const list = result ? result.blocks[i] : [];
+      for (let k = 0; k < b.size; k++) {
+        const li = document.createElement('li');
+        const num = document.createElement('span');   // ブロック内の番号(A1, A2, ...)
+        num.className = 'id';
+        num.textContent = `${b.name}${k + 1}`;
+        const t = list[k];
+        if (t) {
+          const name = document.createElement('span');
+          name.textContent = t.name;
+          li.append(num, name);
+          if (POD1_IDS.includes(t.id)) {
+            const pod = document.createElement('span');
+            pod.className = 'pod';
+            pod.textContent = 'POD';
+            li.append(pod);
+          }
+        } else {
+          li.className = 'empty';
+          const dash = document.createElement('span');
+          dash.textContent = '—';
+          li.append(num, dash);
+        }
+        ul.append(li);
+      }
+      box.append(head, ul);
+      grid.append(box);
+    });
+  }
+
+  function renderRules() {
+    const ul = $('rules');
+    const podText = Object.entries(POD_FIXED)
+      .map(([blockName, id]) => `${blockName}=${TEAMS.find(t => t.id === id).name}`).join('、');
+    const multi = {};
+    TEAMS.forEach(t => { (multi[t.lab] = multi[t.lab] || []).push(t); });
+    const multiText = Object.entries(multi).filter(([, v]) => v.length > 1)
+      .map(([lab, v]) => `${lab}(${v.length}チーム)`).join('、');
+    [
+      `POD(昨年度の準決勝進出チーム)は、要綱どおり、${podText} の1番に置く(Eブロックには入らない)。`,
+      `同じ研究室のチームは、同じブロックに入れない(${multiText})。`,
+      `それ以外の${TEAMS.length - Object.keys(POD_FIXED).length}チームは、ランダムに割り振る。ブロック内の番号(A2〜など)も、抽選で決まる。`,
+      '使ったシード値を表示する。同じシード値で、同じ結果を再現できる。',
+    ].forEach(text => {
+      const li = document.createElement('li');
+      li.textContent = text;
+      ul.append(li);
+    });
+  }
+
+  function setStatus(text, kind) {
+    const el = $('status');
+    el.textContent = text;
+    el.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function resultToText(result) {
+    const lines = [`冬季バレーボール大会 予選ブロック抽選結果(シード値: ${result.seed})`];
+    result.blocks.forEach((list, i) => {
+      const b = BLOCKS[i];
+      lines.push('', `【${b.name}ブロック】${b.size}チーム(決勝進出 ${b.advance})`);
+      list.forEach((t, k) => lines.push(`・${b.name}${k + 1} ${t.name}${POD1_IDS.includes(t.id) ? '(POD)' : ''}`));
+    });
+    return lines.join('\n');
+  }
+
+  function onDraw() {
+    // 空欄のときは、シード値を自動で作る(結果と一緒に表示するので、あとで再現できる)
+    const typed = $('seed').value.trim();
+    const seed = typed || String(Math.floor(Math.random() * 1e9));
+    try {
+      const result = draw(seed);
+      const check = checkResult(result);
+      lastResult = result;
+      renderBlocks(result);
+      $('copyBtn').disabled = false;
+      if (check.ok) {
+        setStatus(`シード値: ${result.seed} ／ 検査: 問題なし(制約を満たす並びを ${result.tries} 回目で採用)`, 'ok');
+      } else {
+        setStatus('検査でエラー: ' + check.problems.join('、'), 'error');
+      }
+    } catch (e) {
+      lastResult = null;
+      $('copyBtn').disabled = true;
+      setStatus(e.message, 'error');
+    }
+  }
+
+  async function onCopy() {
+    if (!lastResult) return;
+    const text = resultToText(lastResult);
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('結果をコピーしました。', 'ok');
+    } catch (e) {
+      window.prompt('コピーしてください', text);
+    }
+  }
+
+  renderSummary();
+  renderBlocks(null);
+  renderRules();
+  $('drawBtn').addEventListener('click', onDraw);
+  $('copyBtn').addEventListener('click', onCopy);
+  $('seed').addEventListener('keydown', e => { if (e.key === 'Enter') onDraw(); });
+})();
+</script>
+</body>
+</html>
